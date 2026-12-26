@@ -49,7 +49,10 @@ export async function onRequest(context) {
     }
 
     // The following code executes only if KV is available
+    // 注意：KV 免费版每天只有 1000 次写入，而每次看图都会走到这里。
+    // 所以只有元数据真的缺失/发生变化时才写回 KV，普通看图 0 写入。
     let record = await env.img_url.getWithMetadata(params.id);
+    let dirty = false;
     if (!record || !record.metadata) {
         // Initialize metadata if it doesn't exist
         console.log("Metadata not found, initializing...");
@@ -63,7 +66,7 @@ export async function onRequest(context) {
                 fileSize: 0,
             }
         };
-        await env.img_url.put(params.id, "", { metadata: record.metadata });
+        dirty = true;
     }
 
     const metadata = {
@@ -107,6 +110,7 @@ export async function onRequest(context) {
 
                     if (moderateData.rating_label === "adult") {
                         console.log("Content marked as adult, saving metadata and redirecting");
+                        dirty = true;
                         await env.img_url.put(params.id, "", { metadata });
                         return Response.redirect(`${url.origin}/block-img.html`, 302);
                     }
@@ -120,8 +124,11 @@ export async function onRequest(context) {
 
     // Only save metadata if content is not adult content
     // Adult content cases are already handled above and will not reach this point
-    console.log("Saving metadata");
-    await env.img_url.put(params.id, "", { metadata });
+    // 元数据没变化就不再写 KV（同一张图每被看一次写一次，会把每日 1000 次写额度烧光）
+    if (dirty) {
+        console.log("Saving metadata");
+        await env.img_url.put(params.id, "", { metadata });
+    }
 
     // Return file content
     return response;
